@@ -1590,7 +1590,6 @@ dieselBoughtNumeric: dieselBought.value ? parseFloat(dieselBought.value) || 0 : 
             async function generateAnalysisPDF(records, consIndex, allRecords) {
                 if (!consIndex) consIndex = buildConsumptionIndex(records);
 const reserveData = buildReserveLedger(allRecords || records);
-const reserveData = buildReserveLedger(allRecords || records);
                 const { jsPDF } = window.jspdf; const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
                 const pageW = 210, pageH = 297, mL = 14, mR = 14; const cW = pageW - mL - mR;
                             // ⭐ NEW: Pre-fetch any missing signatures from cloud BEFORE building the PDF
