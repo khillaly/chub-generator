@@ -280,7 +280,7 @@
                         <label for="dieselBought">Weekly diesel bought / received (Liters)</label>
                         <input type="number" id="dieselBought" min="0" step="0.1" placeholder="e.g. 500">
                         <span style="font-size: 0.78rem; color: #5b7b96; margin-top: 4px;">
-                            ℹ️ Total diesel purchased/received this week for this generator. Reserved = Bought − Refilled.
+                            ℹ️ Total diesel purchased/received this week for this generator. Reserved = Previous reserve + Bought − Refilled (carried over automatically).
                         </span>
                     </div>
                     <div class="field-group">
@@ -1020,7 +1020,42 @@ return sig;
                 });
                 return index;
             }
+// ⭐ Week key based on WORK DATE (falls back to Timestamp)
+function recordWeekKey(r) {
+    const wd = normalizeDateForCompare(r['Work Date'] || r['workDate']);
+    let d = null;
+    const m = wd && wd.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) d = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10));
+    if (!d || isNaN(d.getTime())) { d = new Date(r['Timestamp'] || r['timestamp']); }
+    if (isNaN(d.getTime())) return '';
+    return getISOWeekKeyClient(d);
+}
 
+// ⭐ Running reserved-diesel ledger per generator (carries over week to week)
+function buildReserveLedger(records) {
+    const ledger = new Map(); const byGen = {};
+    if (!Array.isArray(records)) return { ledger, byGen };
+    const cells = {};
+    records.forEach(r => {
+        const wk = recordWeekKey(r); if (!wk) return;
+        const g = safeStr(r['Generator']) || 'Unknown';
+        const key = wk + '||' + g;
+        if (!cells[key]) cells[key] = { week: wk, gen: g, bought: 0, refilled: 0, opening: 0, closing: 0 };
+        cells[key].bought += validNum(r['Diesel Bought (L)']) || 0;
+        cells[key].refilled += validNum(r['Diesel Refilled (L)']) || 0;
+    });
+    Object.values(cells).forEach(c => { (byGen[c.gen] = byGen[c.gen] || []).push(c); });
+    Object.keys(byGen).forEach(g => {
+        let balance = 0;
+        byGen[g].sort((a, b) => a.week < b.week ? -1 : (a.week > b.week ? 1 : 0)).forEach(c => {
+            c.opening = balance;
+            c.closing = Math.max(0, balance + c.bought - c.refilled);
+            balance = c.closing;
+            ledger.set(c.week + '||' + g, c);
+        });
+    });
+    return { ledger, byGen };
+}
             const generatorSelect = document.getElementById('generatorSelect');
             const technicianSelect = document.getElementById('technicianSelect');
             const signoffTechName = document.getElementById('signoffTechName');
@@ -1537,7 +1572,7 @@ dieselBoughtNumeric: dieselBought.value ? parseFloat(dieselBought.value) || 0 : 
                     if (!json.records || json.records.length === 0) { showStatus('📭 No records found.', false); analysisModalGo.disabled = false; analysisModalGo.innerHTML = orig; return; }
                     const filtered = filterAnalysisRecords(json.records);
                     if (filtered.length === 0) { showStatus('📭 No records match the selected date range.', false); analysisModalGo.disabled = false; analysisModalGo.innerHTML = orig; return; }
-                    analysisModalGo.innerHTML = '📊 Generating & Signing...'; const consIndex = buildConsumptionIndex(json.records); await generateAnalysisPDF(filtered, consIndex);
+                    analysisModalGo.innerHTML = '📊 Generating & Signing...'; const consIndex = buildConsumptionIndex(json.records); await generateAnalysisPDF(filtered, consIndex, json.records);
                     analysisModal.classList.remove('show');
                 } catch (err) { showStatus('⚠️ Could not load records: ' + err.message, false); }
                 analysisModalGo.disabled = false; analysisModalGo.innerHTML = orig;
@@ -1552,8 +1587,10 @@ dieselBoughtNumeric: dieselBought.value ? parseFloat(dieselBought.value) || 0 : 
             }
             function getISOWeekKeyClient(date) { const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())); const dayNum = d.getUTCDay() || 7; d.setUTCDate(d.getUTCDate() + 4 - dayNum); const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1)); const weekNo = Math.ceil((((d - yearStart) / 86400000) + 1) / 7); return d.getUTCFullYear() + '-W' + String(weekNo).padStart(2, '0'); }
 
-            async function generateAnalysisPDF(records, consIndex) {
+            async function generateAnalysisPDF(records, consIndex, allRecords) {
                 if (!consIndex) consIndex = buildConsumptionIndex(records);
+const reserveData = buildReserveLedger(allRecords || records);
+const reserveData = buildReserveLedger(allRecords || records);
                 const { jsPDF } = window.jspdf; const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
                 const pageW = 210, pageH = 297, mL = 14, mR = 14; const cW = pageW - mL - mR;
                             // ⭐ NEW: Pre-fetch any missing signatures from cloud BEFORE building the PDF
@@ -1644,113 +1681,96 @@ dieselBoughtNumeric: dieselBought.value ? parseFloat(dieselBought.value) || 0 : 
                 const techRows = Object.keys(byTech).map(t => [t, byTech[t]]);
                 y2 = drawSimpleTable(doc, ['Technician', 'Inspections'], techRows, mL, y2, cW);
 
-               // ⭐ Weekly Trend (overall)
-y2 = drawAnalysisSection(doc, 'Weekly Trend', mL, y2, cW);
-const byWeek = {}; records.forEach(r => { const d = new Date(r['Timestamp']); if (isNaN(d.getTime())) return; const wk = getISOWeekKeyClient(d); if (!byWeek[wk]) byWeek[wk] = { count: 0, refilled: 0, bought: 0, reserved: 0, hours: 0 }; byWeek[wk].count++; byWeek[wk].refilled += validNum(r['Diesel Refilled (L)']) || 0; byWeek[wk].bought += validNum(r['Diesel Bought (L)']) || 0; byWeek[wk].hours += validNum(r['Run Hours']) || 0; });
-Object.keys(byWeek).forEach(w => { byWeek[w].reserved = Math.max(0, byWeek[w].bought - byWeek[w].refilled); });
-const weekRows = Object.keys(byWeek).sort().map(w => [w, byWeek[w].count, roundClient(byWeek[w].bought, 1), roundClient(byWeek[w].refilled, 1), roundClient(byWeek[w].reserved, 1), formatHoursMinutes(byWeek[w].hours)]);
-y2 = drawSimpleTable(doc, ['Week', 'Inspections', 'Bought (L)', 'Refilled (L)', 'Reserved (L)', 'Run Hours'], weekRows, mL, y2, cW);
 
-// ⭐ NEW: Weekly Reserved Diesel per Generator
-y2 = drawAnalysisSection(doc, 'Weekly Reserved Diesel per Generator (Bought − Refilled)', mL, y2, cW, {
+                // ⭐ Weekly Trend (overall) — reserved is now the CARRIED-OVER stock at end of each week
+y2 = drawAnalysisSection(doc, 'Weekly Trend', mL, y2, cW);
+const byWeek = {};
+records.forEach(r => {
+    const wk = recordWeekKey(r); if (!wk) return;
+    if (!byWeek[wk]) byWeek[wk] = { count: 0, refilled: 0, bought: 0, reserved: 0, hours: 0 };
+    byWeek[wk].count++;
+    byWeek[wk].refilled += validNum(r['Diesel Refilled (L)']) || 0;
+    byWeek[wk].bought += validNum(r['Diesel Bought (L)']) || 0;
+    byWeek[wk].hours += validNum(r['Run Hours']) || 0;
+});
+Object.keys(byWeek).forEach(wk => {
+    let tot = 0;
+    Object.keys(reserveData.byGen).forEach(g => {
+        let bal = 0;
+        reserveData.byGen[g].forEach(c => { if (c.week <= wk) bal = c.closing; });
+        tot += bal;
+    });
+    byWeek[wk].reserved = tot;
+});
+const weekRows = Object.keys(byWeek).sort().map(w => [w, byWeek[w].count, roundClient(byWeek[w].bought, 1), roundClient(byWeek[w].refilled, 1), roundClient(byWeek[w].reserved, 1), formatHoursMinutes(byWeek[w].hours)]);
+y2 = drawSimpleTable(doc, ['Week', 'Inspections', 'Bought (L)', 'Refilled (L)', 'Reserve end (L)', 'Run Hours'], weekRows, mL, y2, cW);
+
+// ⭐ Weekly Reserved Diesel per Generator (Opening + Bought − Refilled = Closing)
+y2 = drawAnalysisSection(doc, 'Weekly Reserved Diesel per Generator (Opening + Bought − Refilled)', mL, y2, cW, {
     fillColor: [230, 245, 235],
     textColor: [27, 107, 63]
 });
-
-const byWeekGen = {};
+const seenKeys = new Set();
+const weekGenRows = [];
 records.forEach(r => {
-    const d = new Date(r['Timestamp']);
-    if (isNaN(d.getTime())) return;
-    const wk = getISOWeekKeyClient(d);
+    const wk = recordWeekKey(r); if (!wk) return;
     const g = safeStr(r['Generator']) || 'Unknown';
     const key = wk + '||' + g;
-    if (!byWeekGen[key]) byWeekGen[key] = { week: wk, gen: g, bought: 0, refilled: 0 };
-    byWeekGen[key].bought += validNum(r['Diesel Bought (L)']) || 0;
-    byWeekGen[key].refilled += validNum(r['Diesel Refilled (L)']) || 0;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    const e = reserveData.ledger.get(key); if (!e) return;
+    weekGenRows.push([e.week, e.gen, roundClient(e.opening, 1), roundClient(e.bought, 1), roundClient(e.refilled, 1), roundClient(e.closing, 1)]);
 });
-
-const weekGenRows = Object.values(byWeekGen)
-    .sort((a, b) => a.week === b.week ? a.gen.localeCompare(b.gen) : a.week.localeCompare(b.week))
-    .map(r => [
-        r.week,
-        r.gen,
-        roundClient(r.bought, 1),
-        roundClient(r.refilled, 1),
-        roundClient(Math.max(0, r.bought - r.refilled), 1)
-    ]);
-
+weekGenRows.sort((a, b) => a[0] === b[0] ? String(a[1]).localeCompare(String(b[1])) : String(a[0]).localeCompare(String(b[0])));
 if (weekGenRows.length === 0) {
     doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(150, 170, 190);
     doc.text('No weekly diesel purchase data available for this period.', mL, y2);
     y2 += 8;
 } else {
-    y2 = drawSimpleTable(doc, ['Week', 'Generator', 'Bought (L)', 'Refilled (L)', 'Reserved (L)'], weekGenRows, mL, y2, cW);
-
-    // Per-week total row
-    const weeklyTotals = {};
-    Object.values(byWeekGen).forEach(r => {
-        if (!weeklyTotals[r.week]) weeklyTotals[r.week] = { bought: 0, refilled: 0 };
-        weeklyTotals[r.week].bought += r.bought;
-        weeklyTotals[r.week].refilled += r.refilled;
-    });
-    const totalReservedAll = Object.values(weeklyTotals).reduce((s, w) => s + Math.max(0, w.bought - w.refilled), 0);
-    const totalBoughtAll = Object.values(weeklyTotals).reduce((s, w) => s + w.bought, 0);
-    const totalRefilledAll = Object.values(weeklyTotals).reduce((s, w) => s + w.refilled, 0);
-
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(27, 107, 63);
-    doc.text('Total reserved for period: ' + roundClient(totalReservedAll, 1) + ' L  (Bought: ' + roundClient(totalBoughtAll, 1) + ' L  ·  Refilled: ' + roundClient(totalRefilledAll, 1) + ' L)', mL, y2);
-    y2 += 7;
+    y2 = drawSimpleTable(doc, ['Week', 'Generator', 'Opening (L)', 'Bought (L)', 'Refilled (L)', 'Closing (L)'], weekGenRows, mL, y2, cW);
 }
-                
-                // ⭐ NEW: Diesel Reserved by Generator (Bought − Refilled)
-                               // ⭐ Diesel Reserved — Visual chart only (table removed)
-                y2 = drawAnalysisSection(doc, 'Diesel Reserved by Generator (Bought − Refilled)', mL, y2, cW, {
-                    fillColor: [230, 245, 235],
-                    textColor: [27, 107, 63]
-                });
 
-                const reservedByGen = {};
-                records.forEach(r => {
-                    const g = safeStr(r['Generator']) || 'Unknown';
-                    if (!reservedByGen[g]) reservedByGen[g] = { bought: 0, refilled: 0, reserved: 0 };
-                    const bought = validNum(r['Diesel Bought (L)']) || 0;
-                    const refilled = validNum(r['Diesel Refilled (L)']) || 0;
-                    reservedByGen[g].bought += bought;
-                    reservedByGen[g].refilled += refilled;
-                });
-
-                Object.keys(reservedByGen).forEach(g => {
-                    reservedByGen[g].reserved = Math.max(0, reservedByGen[g].bought - reservedByGen[g].refilled);
-                });
-
-                const reservedList = Object.keys(reservedByGen).map(g => ({ gen: g, val: reservedByGen[g].reserved }));
-                const totalBought = Object.values(reservedByGen).reduce((s, d) => s + d.bought, 0);
-                const totalRefilled = Object.values(reservedByGen).reduce((s, d) => s + d.refilled, 0);
-                const totalReserved = Object.values(reservedByGen).reduce((s, d) => s + d.reserved, 0);
-
-                if (reservedList.length === 0) {
-                    doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(150, 170, 190);
-                    doc.text('No diesel purchase data recorded for this period.', mL, y2);
-                    y2 += 8;
-                } else {
-                    const maxReserved = Math.max(1, ...reservedList.map(r => r.val));
-                    const barMaxW = cW - 65;
-                    reservedList.forEach(r => {
-                        doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(31, 60, 84);
-                        const genShort = r.gen.length > 22 ? r.gen.substring(0, 20) + '…' : r.gen;
-                        doc.text(genShort, mL, y2 + 3.5);
-                        const barW = (r.val / maxReserved) * barMaxW;
-                        doc.setFillColor(27, 107, 63);
-                        doc.rect(mL + 45, y2, barW, 3.5, 'F');
-                        doc.setFont('helvetica', 'bold'); doc.setTextColor(18, 64, 94);
-                        doc.text(roundClient(r.val, 1) + ' L', mL + 45 + barW + 2, y2 + 3.5);
-                        y2 += 5;
-                    });
-                    y2 += 3;
-                    doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(27, 107, 63);
-                    doc.text('Total reserved: ' + roundClient(totalReserved, 1) + ' L (Bought: ' + roundClient(totalBought, 1) + ' L · Refilled: ' + roundClient(totalRefilled, 1) + ' L)', mL, y2);
-                    y2 += 6;
-                }
+// ⭐ Diesel Reserved by Generator — current carried-over stock (chart)
+y2 = drawAnalysisSection(doc, 'Diesel Reserved by Generator (carried-over stock)', mL, y2, cW, {
+    fillColor: [230, 245, 235],
+    textColor: [27, 107, 63]
+});
+let rangeLastWeek = '';
+records.forEach(r => { const wk = recordWeekKey(r); if (wk && wk > rangeLastWeek) rangeLastWeek = wk; });
+const genNames = Array.from(new Set(records.map(r => safeStr(r['Generator']) || 'Unknown')));
+const reservedList = genNames.map(g => {
+    let bal = 0;
+    (reserveData.byGen[g] || []).forEach(c => { if (c.week <= rangeLastWeek) bal = c.closing; });
+    let b = 0, f = 0;
+    records.forEach(r => { if ((safeStr(r['Generator']) || 'Unknown') === g) { b += validNum(r['Diesel Bought (L)']) || 0; f += validNum(r['Diesel Refilled (L)']) || 0; } });
+    return { gen: g, val: bal, bought: b, refilled: f };
+});
+const totalBought = reservedList.reduce((s, d) => s + d.bought, 0);
+const totalRefilled = reservedList.reduce((s, d) => s + d.refilled, 0);
+const totalReserved = reservedList.reduce((s, d) => s + d.val, 0);
+if (reservedList.length === 0) {
+    doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(150, 170, 190);
+    doc.text('No diesel purchase data recorded for this period.', mL, y2);
+    y2 += 8;
+} else {
+    const maxReserved = Math.max(1, ...reservedList.map(r => r.val));
+    const barMaxW = cW - 65;
+    reservedList.forEach(r => {
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(31, 60, 84);
+        const genShort = r.gen.length > 22 ? r.gen.substring(0, 20) + '…' : r.gen;
+        doc.text(genShort, mL, y2 + 3.5);
+        const barW = (r.val / maxReserved) * barMaxW;
+        doc.setFillColor(27, 107, 63);
+        doc.rect(mL + 45, y2, barW, 3.5, 'F');
+        doc.setFont('helvetica', 'bold'); doc.setTextColor(18, 64, 94);
+        doc.text(roundClient(r.val, 1) + ' L', mL + 45 + barW + 2, y2 + 3.5);
+        y2 += 5;
+    });
+    y2 += 3;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(27, 107, 63);
+    doc.text('Total reserved stock: ' + roundClient(totalReserved, 1) + ' L  (this period: Bought ' + roundClient(totalBought, 1) + ' L · Refilled ' + roundClient(totalRefilled, 1) + ' L)', mL, y2);
+    y2 += 6;
+}
                                 // ⭐ NEW: Attention Items Analysis
 y2 = drawAnalysisSection(doc, 'Anomalies Found During Inspections', mL, y2, cW, {
     fillColor: [255, 235, 235],
