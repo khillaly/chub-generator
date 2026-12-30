@@ -1513,7 +1513,7 @@ dieselBoughtNumeric: dieselBought.value ? parseFloat(dieselBought.value) || 0 : 
                     if (data.signatureSubject || data['Signature Subject']) {
                         const subj = sanitizeForPDF(data.signatureSubject || data['Signature Subject'] || ''); const iss = sanitizeForPDF(data.signatureIssuer || data['Signature Issuer'] || '—');
                         doc.setFillColor(226, 240, 230); doc.setDrawColor(27, 107, 63); doc.setLineWidth(0.3); doc.roundedRect(leftBoxX + 3, y + 25, halfWidth - 6, 12, 1.5, 1.5, 'FD');
-                        doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); doc.setTextColor(27, 107, 63); doc.text('✅ PDF DIGITALLY SIGNED (PKCS#7)', leftBoxX + 5, y + 28);
+                        doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); doc.setTextColor(27, 107, 63); doc.text('PDF DIGITALLY SIGNED (PKCS#7)', leftBoxX + 5, y + 28);
                         doc.setFont('helvetica', 'normal'); doc.setFontSize(5.5); doc.setTextColor(58, 101, 131); doc.text('Subject: ' + subj.substring(0, 50), leftBoxX + 5, y + 31.5); doc.text('Issuer: ' + iss.substring(0, 50), leftBoxX + 5, y + 34.5);
                     } else { doc.setFont('helvetica', 'italic'); doc.setFontSize(6); doc.setTextColor(91, 123, 150); doc.text('No digital signature — visual only', leftBoxX + 3, y + 28); }
                     doc.setDrawColor(150, 180, 200); doc.setLineWidth(0.3); doc.line(leftBoxX + 3, y + 35, leftBoxX + halfWidth - 3, y + 35);
@@ -1628,7 +1628,7 @@ const reserveData = buildReserveLedger(allRecords || records);
                 doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(58, 101, 131); doc.text('Site: CHUB · 400V / 50Hz · Weekly Friday Monitoring', mL, 26);
                 doc.setFontSize(7); doc.setTextColor(150, 170, 190); doc.text('Data recording started on ' + RECORDING_START, mL, 30);
                 const genAt = new Date().toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-                const rangeLabel = analysisSelectedRange === 'all' ? 'All time' : analysisSelectedRange === 'custom' ? (analysisFromDate.value + ' → ' + analysisToDate.value) : 'Last ' + analysisSelectedRange + ' days';
+                const rangeLabel = analysisSelectedRange === 'all' ? 'All time' : analysisSelectedRange === 'custom' ? (analysisFromDate.value + ' to ' + analysisToDate.value) : 'Last ' + analysisSelectedRange + ' days';
                 doc.setFontSize(8); doc.setTextColor(91, 123, 150); doc.text('Generated: ' + genAt, pageW - mR, 20, { align: 'right' }); doc.text('Range: ' + rangeLabel, pageW - mR, 25, { align: 'right' }); doc.text('Records: ' + records.length, pageW - mR, 30, { align: 'right' });
                 doc.setDrawColor(212, 227, 239); doc.setLineWidth(0.5); doc.line(mL, 34, pageW - mR, 34);
 
@@ -1705,7 +1705,7 @@ const weekRows = Object.keys(byWeek).sort().map(w => [w, byWeek[w].count, roundC
 y2 = drawSimpleTable(doc, ['Week', 'Inspections', 'Bought (L)', 'Refilled (L)', 'Reserve end (L)', 'Run Hours'], weekRows, mL, y2, cW);
 
 // ⭐ Weekly Reserved Diesel per Generator (Opening + Bought − Refilled = Closing)
-y2 = drawAnalysisSection(doc, 'Weekly Reserved Diesel per Generator (Opening + Bought − Refilled)', mL, y2, cW, {
+y2 = drawAnalysisSection(doc, 'Weekly Reserved Diesel per Generator (Opening + Bought - Refilled)', mL, y2, cW, {
     fillColor: [230, 245, 235],
     textColor: [27, 107, 63]
 });
@@ -1756,8 +1756,9 @@ if (reservedList.length === 0) {
     const barMaxW = cW - 65;
     reservedList.forEach(r => {
         doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(31, 60, 84);
-        const genShort = r.gen.length > 22 ? r.gen.substring(0, 20) + '…' : r.gen;
-        doc.text(genShort, mL, y2 + 3.5);
+        y2 = ensureSpace(doc, y2, 6);
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(31, 60, 84);
+        doc.text(r.gen, mL, y2 + 3.5);
         const barW = (r.val / maxReserved) * barMaxW;
         doc.setFillColor(27, 107, 63);
         doc.rect(mL + 45, y2, barW, 3.5, 'F');
@@ -1765,7 +1766,7 @@ if (reservedList.length === 0) {
         doc.text(roundClient(r.val, 1) + ' L', mL + 45 + barW + 2, y2 + 3.5);
         y2 += 5;
     });
-    y2 += 3;
+    y2 = ensureSpace(doc, y2 + 3, 8);
     doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(27, 107, 63);
     doc.text('Total reserved stock: ' + roundClient(totalReserved, 1) + ' L  (this period: Bought ' + roundClient(totalBought, 1) + ' L · Refilled ' + roundClient(totalRefilled, 1) + ' L)', mL, y2);
     y2 += 6;
@@ -1796,8 +1797,7 @@ y2 = drawAnalysisSection(doc, 'Anomalies Found During Inspections', mL, y2, cW, 
                     .filter(k => attentionMap[k].count > 0)
                     .map(k => {
                         const gens = Array.from(attentionMap[k].generators).join(', ');
-                        const truncated = gens.length > 40 ? gens.substring(0, 37) + '...' : gens;
-                        return [k, attentionMap[k].count, truncated];
+                        return [k, attentionMap[k].count, gens];
                     });
 
                               const totalFlags = attentionRows.reduce((s, r) => s + r[1], 0);
@@ -1991,7 +1991,8 @@ y2 = drawAnalysisSection(doc, 'Anomalies Found During Inspections', mL, y2, cW, 
                     const contentsHexEnd = contentsHexStart + SIG_HEX_LEN;
 
                                       // 8. Locate our ByteRange placeholder (with 7777777777 values)
-                    const byteRange = [0, contentsHexStart, contentsHexEnd, uint8.length - contentsHexEnd];
+                    const gapStart = contentsHexStart - 1, gapEnd = contentsHexEnd + 1; // include < >
+const byteRange = [0, gapStart, gapEnd, uint8.length - gapEnd];
                     const byteRangeStr = `/ByteRange [0 ${byteRange[1]} ${byteRange[2]} ${byteRange[3]}]`;
                     const brRegex = /\/ByteRange\s*\[\s*0\s+7777777777\s+7777777777\s+7777777777\s*\]/;
                     const brMatch = pdfStr.match(brRegex);
@@ -2013,22 +2014,11 @@ y2 = drawAnalysisSection(doc, 'Anomalies Found During Inspections', mL, y2, cW, 
                     // 9. Compute SHA-256 over byte ranges
                                        const data1 = uint8.slice(byteRange[0], byteRange[0] + byteRange[1]);
                     const data2 = uint8.slice(byteRange[2], byteRange[2] + byteRange[3]);
-                    const md = forge.md.sha256.create();
-                    // ⭐ Feed data in small chunks to avoid "Maximum call stack size exceeded"
-                    function feedForgeInChunks(mdInstance, bytes, chunkSize) {
-                        chunkSize = chunkSize || 4096;
-                        for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-                            const end = Math.min(offset + chunkSize, bytes.length);
-                            let chunkStr = '';
-                            for (let i = offset; i < end; i++) {
-                                chunkStr += String.fromCharCode(bytes[i]);
-                            }
-                            mdInstance.update(chunkStr);
-                        }
-                    }
-                    feedForgeInChunks(md, data1);
-                    feedForgeInChunks(md, data2);
-                    const digest = md.digest().bytes();
+                   const signedContent = forge.util.createBuffer();
+[data1, data2].forEach(part => {
+    for (let i = 0; i < part.length; i += 4096)
+        signedContent.putBytes(String.fromCharCode.apply(null, part.subarray(i, i + 4096)));
+});
                     // 10. Create PKCS#7 detached signature
                     const p12 = forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(pfxBinary), pfxPassword);
                     const certBags = p12.getBags({ bagType: forge.pki.oids.certBag });
@@ -2038,7 +2028,7 @@ y2 = drawAnalysisSection(doc, 'Anomalies Found During Inspections', mL, y2, cW, 
                     if (!keyBag) { const plain = p12.getBags({ bagType: forge.pki.oids.keyBag }); keyBag = plain[forge.pki.oids.keyBag][0]; }
 
                     const p7 = forge.pkcs7.createSignedData();
-                    p7.content = forge.util.createBuffer(digest);
+                    p7.content = signedContent;
                     p7.addCertificate(certificate);
                     p7.addSigner({
                         key: keyBag.key,
@@ -2046,7 +2036,7 @@ y2 = drawAnalysisSection(doc, 'Anomalies Found During Inspections', mL, y2, cW, 
                         digestAlgorithm: forge.pki.oids.sha256,
                         authenticatedAttributes: [
                             { type: forge.pki.oids.contentType, value: forge.pki.oids.data },
-                            { type: forge.pki.oids.messageDigest, value: digest },
+                            { type: forge.pki.oids.messageDigest },
                             { type: forge.pki.oids.signingTime, value: new Date() }
                         ]
                     });
@@ -2068,28 +2058,69 @@ y2 = drawAnalysisSection(doc, 'Anomalies Found During Inspections', mL, y2, cW, 
                 }
             }
 
-           function drawAnalysisSection(doc, title, x, y, w, options) {
+    function ensureSpace(doc, y, needed) {
+    if (y + needed <= 282) return y;
+    doc.addPage();
+    doc.setFillColor(30, 74, 109); doc.rect(0, 0, 210, 4, 'F');
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(18, 64, 94);
+    doc.text('Generator Fleet — Analysis Report (continued)', 14, 12);
+    return 22;
+}
+
+function drawAnalysisSection(doc, title, x, y, w, options) {
     options = options || {};
     const fillColor = options.fillColor || [238, 246, 252];
     const textColor = options.textColor || [18, 64, 94];
-    doc.setFillColor(fillColor[0], fillColor[1], fillColor[2]);
+    y = ensureSpace(doc, y, 26);
+    doc.setFillColor(...fillColor);
     doc.rect(x, y - 4, w, 6, 'F');
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
-    doc.setTextColor(textColor[0], textColor[1], textColor[2]);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...textColor);
     doc.text(title, x + 2, y);
     return y + 6;
 }
-            function drawSimpleTable(doc, headers, rows, x, y, w) {
-                if (rows.length === 0) { doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(150, 170, 190); doc.text('(no data)', x, y + 4); return y + 8; }
-                const colCount = headers.length; const colW = w / colCount; const rowH = 6;
-                doc.setFillColor(212, 227, 239); doc.rect(x, y, w, rowH, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(18, 64, 94);
-                headers.forEach((h, i) => { doc.text(h, x + i * colW + 2, y + 4); }); y += rowH; doc.setFont('helvetica', 'normal');
-                rows.forEach((row, rIdx) => {
-                    if (rIdx % 2 === 1) { doc.setFillColor(249, 252, 255); doc.rect(x, y, w, rowH, 'F'); } doc.setTextColor(31, 60, 84);
-                    row.forEach((cell, i) => { const text = String(cell); const maxChars = Math.floor(colW / 1.8); const display = text.length > maxChars ? text.substring(0, maxChars - 1) + '…' : text; doc.text(display, x + i * colW + 2, y + 4); }); y += rowH;
-                });
-                doc.setDrawColor(212, 227, 239); doc.setLineWidth(0.2); doc.rect(x, y - rows.length * rowH - rowH, w, rows.length * rowH + rowH); return y + 4;
-            }
+
+function drawSimpleTable(doc, headers, rows, x, y, w) {
+    if (rows.length === 0) {
+        doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(150, 170, 190);
+        doc.text('(no data)', x, y + 4); return y + 8;
+    }
+    // Column widths follow the longest text in each column
+    doc.setFontSize(8); doc.setFont('helvetica', 'bold');
+    const natural = headers.map((h, i) =>
+        Math.min(70, Math.max(...[h, ...rows.map(r => r[i])].map(v => doc.getTextWidth(String(v)))) + 5));
+    const sum = natural.reduce((a, b) => a + b, 0);
+    const widths = natural.map(n => n * w / sum);
+    const colX = widths.map((_, i) => x + widths.slice(0, i).reduce((a, b) => a + b, 0));
+
+    function wrap(cells) {
+        const lines = cells.map((c, i) => doc.splitTextToSize(String(c), widths[i] - 3));
+        const height = Math.max(6, Math.max(...lines.map(l => l.length)) * 3.3 + 2.7);
+        return { lines, height };
+    }
+    function paint(row, fill) {
+        if (fill) { doc.setFillColor(...fill); doc.rect(x, y, w, row.height, 'F'); }
+        row.lines.forEach((l, i) => doc.text(l, colX[i] + 2, y + 4));
+        y += row.height;
+        doc.setDrawColor(212, 227, 239); doc.setLineWidth(0.2); doc.line(x, y, x + w, y);
+    }
+    function paintHeader() {
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(18, 64, 94);
+        paint(wrap(headers), [212, 227, 239]);
+        doc.setFont('helvetica', 'normal'); doc.setTextColor(31, 60, 84);
+    }
+
+    y = ensureSpace(doc, y, 18);
+    paintHeader();
+    rows.forEach((cells, idx) => {
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(8);
+        const row = wrap(cells);
+        const newY = ensureSpace(doc, y, row.height);
+        if (newY !== y) { y = newY; paintHeader(); }  // repeat header on new page
+        doc.setTextColor(31, 60, 84);
+        paint(row, idx % 2 === 1 ? [249, 252, 255] : null);
+    });
+    return y + 6;
+}
 
             const signatureModal = document.getElementById('signatureModal'); const sigFileInput = document.getElementById('sigFileInput'); const inchargeSigInput = document.getElementById('inchargeSigInput'); const inchargeSigPreview = document.getElementById('inchargeSigPreview'); const pfxFileInput = document.getElementById('pfxFileInput'); const pfxPasswordInput = document.getElementById('pfxPasswordInput'); const sigPreview = document.getElementById('sigPreview'); const certPreview = document.getElementById('certPreview'); const sigError = document.getElementById('sigError');
             let pendingVisualSig = null; let pendingInchargeSig = null; let pendingCert = null;
@@ -2353,7 +2384,7 @@ y2 = drawAnalysisSection(doc, 'Anomalies Found During Inspections', mL, y2, cW, 
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('sw.js?v=13')
+                navigator.serviceWorker.register('sw.js?v=14')
                     .then(reg => console.log('✅ Service Worker registered:', reg.scope))
                     .catch(err => console.warn('⚠️ Service Worker failed:', err));
             });
